@@ -147,13 +147,17 @@ func RecordPolicyFailure(c *gin.Context, channelID int, err *types.NewAPIError, 
 	state.AddEvent(event)
 }
 
+func streamAttemptSucceeded(stream *relaycommon.StreamStatus) bool {
+	return stream == nil || stream.IsNormalEnd() && !stream.HasErrors() && (stream.ResponseOutcome() == "" || stream.ResponseOutcome() == "completed")
+}
+
 func MarkRequestPolicySuccess(c *gin.Context, stream *relaycommon.StreamStatus) {
 	state := RequestPolicy(c)
 	if state.OutcomeRecorded {
 		return
 	}
 	state.OutcomeRecorded = true
-	state.Successful = stream == nil || stream.IsNormalEnd() && !stream.HasErrors() && (stream.ResponseOutcome() == "" || stream.ResponseOutcome() == "completed")
+	state.Successful = streamAttemptSucceeded(stream)
 	decision := PolicyDecision{Action: "success", Reason: "request_completed", Source: "upstream"}
 	if !state.Successful {
 		decision = PolicyDecision{Action: "stop", Reason: "stream_not_successful", Source: "system"}

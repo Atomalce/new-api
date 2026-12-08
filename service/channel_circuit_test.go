@@ -12,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
@@ -191,4 +192,75 @@ func TestCacheGetRandomSatisfiedChannelPrefersUntriedHealthyChannels(t *testing.
 	assert.Equal(t, 3101, pick(c, 1), "an untried channel with an open circuit beats a channel that failed this request")
 
 	assert.Equal(t, 3101, pick(newRequest(), 0), "a fully cooled-down pool is still used by priority")
+}
+
+func TestRecordChannelAttemptSuccessRespectsStreamStatus(t *testing.T) {
+	newStatus := func(end relaycommon.StreamEndReason, setup func(*relaycommon.StreamStatus)) *relaycommon.StreamStatus {
+		s := relaycommon.NewStreamStatus()
+		if end != relaycommon.StreamEndReasonNone {
+			s.SetEndReason(end, nil)
+		}
+		if setup != nil {
+			setup(s)
+		}
+		return s
+	}
+
+	tests := []struct {
+		name      string
+		stream    *relaycommon.StreamStatus
+		wantClose bool
+	}{
+		{
+			name:      "non-streaming request closes circuit",
+			stream:    nil,
+			wantClose: true,
+		},
+		{
+			name:      "completed stream closes circuit",
+			stream:    newStatus(relaycommon.StreamEndReasonDone, func(s *relaycommon.StreamStatus) { s.MarkCompleted() }),
+			wantClose: true,
+		},
+		{
+			name: "started Claude stream error keeps circuit open",
+			stream: newStatus(relaycommon.StreamEndReasonHandlerStop, func(s *relaycommon.StreamStatus) {
+				s.MarkFailed("server_error", "overloaded_error", http.StatusServiceUnavailable)
+			}),
+			wantClose: false,
+		},
+		{
+			name: "context-only stream error without end reason keeps circuit open",
+			stream: newStatus(relaycommon.StreamEndReasonNone, func(s *relaycommon.StreamStatus) {
+				s.MarkFailed("server_error", "overloaded_error", http.StatusInternalServerError)
+			}),
+			wantClose: false,
+		},
+		{
+			name:      "stream with soft errors keeps circuit open",
+			stream:    newStatus(relaycommon.StreamEndReasonDone, func(s *relaycommon.StreamStatus) { s.RecordError("malformed chunk") }),
+			wantClose: false,
+		},
+		{
+			name:      "stream ending on scanner error keeps circuit open",
+			stream:    newStatus(relaycommon.StreamEndReasonScannerErr, nil),
+			wantClose: false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			now := useTestChannelBreaker(t)
+			const id = 23
+			for range 3 {
+				channelBreaker.recordFailure(id)
+			}
+			require.False(t, channelBreaker.allows(id))
+			*now = now.Add(30 * time.Second)
+			channelBreaker.claim(id)
+			require.False(t, channelBreaker.allows(id), "half-open probe claims the slot")
+
+			RecordChannelAttemptSuccess(id, tc.stream)
+			assert.Equal(t, tc.wantClose, channelBreaker.allows(id))
+		})
+	}
 }

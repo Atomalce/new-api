@@ -201,6 +201,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 
 	for ; retryParam.GetRetry() <= common.RetryTimes; retryParam.IncreaseRetry() {
 		relayInfo.StreamStatus = nil
+		common.SetContextKey(c, constant.ContextKeyResponseStreamStatus, nil)
 		relayInfo.PerformanceBusinessRejection = false
 		relayInfo.PerformanceOutputTokens = 0
 		relayInfo.RetryIndex = retryParam.GetRetry()
@@ -244,8 +245,12 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		finishReply()
 
 		if newAPIError == nil {
-			service.MarkRequestPolicySuccess(c, relayInfo.StreamStatus)
-			service.RecordChannelAttemptSuccess(channel.Id)
+			streamStatus := relayInfo.StreamStatus
+			if streamStatus == nil {
+				streamStatus, _ = common.GetContextKeyType[*relaycommon.StreamStatus](c, constant.ContextKeyResponseStreamStatus)
+			}
+			service.MarkRequestPolicySuccess(c, streamStatus)
+			service.RecordChannelAttemptSuccess(channel.Id, streamStatus)
 			relayInfo.LastError = nil
 			return
 		}
@@ -703,7 +708,7 @@ func executeTaskSubmissionWith(
 		}
 		if taskErr == nil {
 			diagnostics.attemptSucceeded(retryParam.GetRetry()+1, result)
-			service.RecordChannelAttemptSuccess(channel.Id)
+			service.RecordChannelAttemptSuccess(channel.Id, nil)
 			break
 		}
 

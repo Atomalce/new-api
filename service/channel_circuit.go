@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
@@ -182,8 +183,11 @@ func RecordChannelAttemptFailure(c *gin.Context, channelID int, err *types.NewAP
 }
 
 // RecordChannelAttemptSuccess closes the channel's circuit once the upstream
-// answered a request.
-func RecordChannelAttemptSuccess(channelID int) {
+// answered a request without a stream-level failure.
+func RecordChannelAttemptSuccess(channelID int, stream *relaycommon.StreamStatus) {
+	if channelID <= 0 || !streamAttemptSucceeded(stream) {
+		return
+	}
 	channelBreaker.recordSuccess(channelID)
 }
 
