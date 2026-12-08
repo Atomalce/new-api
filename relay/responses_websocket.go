@@ -317,6 +317,7 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 			recordResponsesWSPluginError(c, info, apiErr)
 			return apiErr
 		}
+		info.MarkUpstreamRequestStart()
 		if err := s.writeTarget(websocket.TextMessage, payload); err != nil {
 			state.closeCode = websocket.CloseInternalServerErr
 			return types.NewError(err, types.ErrorCodeBadResponse, types.ErrOptionWithSkipRetry())
@@ -346,6 +347,7 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 				}
 			}
 			info.RetryIndex = retry.GetRetry()
+			info.ResetUpstreamTiming()
 			policy.BeginAttempt(channel, info.UsingGroup)
 			var payload []byte
 			payload, apiErr = buildResponsesWSCreatePayload(c, info, create.Request, create.Generate, create.StreamID)

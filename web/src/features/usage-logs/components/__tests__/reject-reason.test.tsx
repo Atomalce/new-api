@@ -99,3 +99,51 @@ describe('usage log reject reason', () => {
     expect(screen.queryByText('blocked by channel policy')).toBeNull()
   })
 })
+
+describe('usage log gateway prep time', () => {
+  function renderConsumeDetails(isAdmin: boolean, gatewayPrepMs: number): void {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    const freshAt = Date.now() + 60_000
+    queryClient.setQueryData(['status'], {}, { updatedAt: freshAt })
+    queryClients.push(queryClient)
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <DetailsDialog
+          log={{
+            ...makeLog({
+              frt: 2300,
+              admin_info: {
+                gateway_prep_ms: gatewayPrepMs,
+              },
+            }),
+            type: 2,
+            is_stream: true,
+            use_time: 7,
+          }}
+          isAdmin={isAdmin}
+          isRoot={false}
+          open
+          onOpenChange={() => undefined}
+        />
+      </QueryClientProvider>
+    )
+  }
+
+  test('shows sub-second and multi-second gateway prep time to admins', () => {
+    renderConsumeDetails(true, 420)
+    expect(screen.getByText('Gateway Prep Time')).toBeInTheDocument()
+    expect(screen.getByText('420ms')).toBeInTheDocument()
+
+    renderConsumeDetails(true, 4200)
+    expect(screen.getByText('4.2s')).toBeInTheDocument()
+  })
+
+  test('hides gateway prep time from non-admin users', () => {
+    renderConsumeDetails(false, 4200)
+    expect(screen.queryByText('Gateway Prep Time')).toBeNull()
+    expect(screen.queryByText('4.2s')).toBeNull()
+  })
+})

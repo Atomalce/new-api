@@ -13,6 +13,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting/system_setting"
@@ -322,5 +323,40 @@ func TestShouldDisableChannelIgnoresLocalErrors(t *testing.T) {
 			}
 			assert.Equal(t, wantHealth, events[1].Health, "the logged health matches the disable decision")
 		})
+	}
+}
+
+func TestGenerateTextOtherInfoRecordsUpstreamFRTAndAdminGatewayPrep(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	base := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	info := &relaycommon.RelayInfo{
+		StartTime:         base,
+		UpstreamStartTime: base.Add(4200 * time.Millisecond),
+		FirstResponseTime: base.Add(6500 * time.Millisecond),
+		IsStream:          true,
+		ChannelMeta:       &relaycommon.ChannelMeta{},
+	}
+	other := GenerateTextOtherInfo(c, info, 1, 1, 1, 0, 0, 0, 1)
+	snap := other.Snapshot()
+
+	assert.Equal(t, float64(2300), snap["frt"], "public frt should measure pure upstream TTFT")
+	adminInfo, ok := snap["admin_info"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, int64(4200), adminInfo["gateway_prep_ms"], "admin_info should retain gateway prep + prior retry overhead")
+
+	// Fallback when UpstreamStartTime is unset keeps StartTime -> FirstResponseTime.
+	cFallback, _ := gin.CreateTestContext(httptest.NewRecorder())
+	fallbackInfo := &relaycommon.RelayInfo{
+		StartTime:         base,
+		FirstResponseTime: base.Add(1500 * time.Millisecond),
+		IsStream:          true,
+		ChannelMeta:       &relaycommon.ChannelMeta{},
+	}
+	fallbackSnap := GenerateTextOtherInfo(cFallback, fallbackInfo, 1, 1, 1, 0, 0, 0, 1).Snapshot()
+	assert.Equal(t, float64(1500), fallbackSnap["frt"])
+	if fallbackAdmin, ok := fallbackSnap["admin_info"].(map[string]any); ok {
+		assert.NotContains(t, fallbackAdmin, "gateway_prep_ms")
 	}
 }

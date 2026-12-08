@@ -232,6 +232,9 @@ export interface LogOtherData {
     }
     // Reject / intercept reason (admin only)
     reject_reason?: string
+    // Time spent in the gateway (parsing, token counting, pre-consume, retries)
+    // before the winning upstream request was dispatched (admin only, ms).
+    gateway_prep_ms?: number
     task_plugin?: TaskPluginInfo
   }
   root_info?: {

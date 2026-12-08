@@ -200,6 +200,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	relayInfo.LastError = nil
 
 	for ; retryParam.GetRetry() <= common.RetryTimes; retryParam.IncreaseRetry() {
+		relayInfo.ResetUpstreamTiming()
 		relayInfo.StreamStatus = nil
 		common.SetContextKey(c, constant.ContextKeyResponseStreamStatus, nil)
 		relayInfo.PerformanceBusinessRejection = false

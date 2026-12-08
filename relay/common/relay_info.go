@@ -90,6 +90,7 @@ type RelayInfo struct {
 	UserGroup         string // 用户所在分组
 	TokenUnlimited    bool
 	StartTime         time.Time
+	UpstreamStartTime time.Time
 	FirstResponseTime time.Time
 	isFirstResponse   bool
 	//SendLastReasoningResponse bool
@@ -410,9 +411,18 @@ func (info *RelayInfo) ToString() string {
 	fmt.Fprintf(b, "Token{ Id: %d, Unlimited: %t, Key: ***masked*** }, ", info.TokenId, info.TokenUnlimited)
 
 	// Time info
-	latencyMs := info.FirstResponseTime.Sub(info.StartTime).Milliseconds()
-	fmt.Fprintf(b, "Timing{ Start: %s, FirstResponse: %s, LatencyMs: %d }, ",
-		info.StartTime.Format(time.RFC3339Nano), info.FirstResponseTime.Format(time.RFC3339Nano), latencyMs)
+	latencyMs, hasFRT := info.FirstResponseDurationMs()
+	if !hasFRT {
+		latencyMs = info.FirstResponseTime.Sub(info.StartTime).Milliseconds()
+	}
+	if prepMs, ok := info.GatewayPrepMs(); ok {
+		fmt.Fprintf(b, "Timing{ Start: %s, UpstreamStart: %s, FirstResponse: %s, UpstreamFRTMs: %d, GatewayPrepMs: %d }, ",
+			info.StartTime.Format(time.RFC3339Nano), info.UpstreamStartTime.Format(time.RFC3339Nano),
+			info.FirstResponseTime.Format(time.RFC3339Nano), latencyMs, prepMs)
+	} else {
+		fmt.Fprintf(b, "Timing{ Start: %s, FirstResponse: %s, LatencyMs: %d }, ",
+			info.StartTime.Format(time.RFC3339Nano), info.FirstResponseTime.Format(time.RFC3339Nano), latencyMs)
+	}
 
 	// Audio / realtime
 	if info.InputAudioFormat != "" || info.OutputAudioFormat != "" || len(info.RealtimeTools) > 0 || info.AudioUsage {
@@ -1021,6 +1031,46 @@ func (info *RelayInfo) ConvOptions() *convmeta.Options {
 		info.convOptions = options
 	}
 	return options
+}
+
+func (info *RelayInfo) ResetUpstreamTiming() {
+	if info == nil {
+		return
+	}
+	info.UpstreamStartTime = time.Time{}
+	info.FirstResponseTime = info.StartTime.Add(-time.Second)
+	info.isFirstResponse = true
+}
+
+func (info *RelayInfo) MarkUpstreamRequestStart() {
+	if info == nil {
+		return
+	}
+	info.UpstreamStartTime = time.Now()
+}
+
+// FirstResponseDurationMs returns the upstream TTFT in milliseconds when an
+// upstream dispatch time was recorded for this attempt, falling back to
+// request StartTime for callers that did not mark UpstreamStartTime.
+func (info *RelayInfo) FirstResponseDurationMs() (int64, bool) {
+	if info == nil || !info.HasSendResponse() {
+		return 0, false
+	}
+	origin := info.StartTime
+	if !info.UpstreamStartTime.IsZero() && !info.FirstResponseTime.Before(info.UpstreamStartTime) {
+		origin = info.UpstreamStartTime
+	}
+	return max(info.FirstResponseTime.Sub(origin).Milliseconds(), 0), true
+}
+
+// GatewayPrepMs returns the elapsed milliseconds from request StartTime until
+// the final attempt's upstream request was dispatched (including parsing,
+// local token counting, pre-consume, channel selection, and prior retries).
+func (info *RelayInfo) GatewayPrepMs() (int64, bool) {
+	if info == nil || info.UpstreamStartTime.IsZero() || info.StartTime.IsZero() || info.UpstreamStartTime.Before(info.StartTime) {
+		return 0, false
+	}
+	return info.UpstreamStartTime.Sub(info.StartTime).Milliseconds(), true
 }
 
 func (info *RelayInfo) IsFirstResponsePending() bool {

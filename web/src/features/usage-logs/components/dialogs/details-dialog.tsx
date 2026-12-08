@@ -814,6 +814,21 @@ export function DetailsDialog(props: DetailsDialogProps) {
               }
             />
           )}
+
+          {showTiming &&
+            props.isAdmin &&
+            adminInfo?.gateway_prep_ms != null &&
+            adminInfo.gateway_prep_ms >= 0 && (
+              <DetailRow
+                label={t('Gateway Prep Time')}
+                value={
+                  adminInfo.gateway_prep_ms < 1000
+                    ? `${Math.round(adminInfo.gateway_prep_ms)}ms`
+                    : formatUseTime(adminInfo.gateway_prep_ms / 1000)
+                }
+                mono
+              />
+            )}
         </div>
 
         {/* Request conversion (admin only, not for refund) */}

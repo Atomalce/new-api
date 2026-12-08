@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -397,4 +398,82 @@ func TestInitChannelMetaResetsPerAttemptStreamStateAndPreservesRequestState(t *t
 
 func ptr[T any](value T) *T {
 	return &value
+}
+
+func TestRelayInfoUpstreamTimingAndReset(t *testing.T) {
+	base := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+
+	tests := []struct {
+		name        string
+		info        *RelayInfo
+		wantFRT     int64
+		wantHasFRT  bool
+		wantPrep    int64
+		wantHasPrep bool
+	}{
+		{
+			name: "excludes gateway prep and prior retries when upstream start is marked",
+			info: &RelayInfo{
+				StartTime:         base,
+				UpstreamStartTime: base.Add(3500 * time.Millisecond),
+				FirstResponseTime: base.Add(5200 * time.Millisecond),
+			},
+			wantFRT:     1700,
+			wantHasFRT:  true,
+			wantPrep:    3500,
+			wantHasPrep: true,
+		},
+		{
+			name: "falls back to StartTime when UpstreamStartTime is unset",
+			info: &RelayInfo{
+				StartTime:         base,
+				FirstResponseTime: base.Add(900 * time.Millisecond),
+			},
+			wantFRT:     900,
+			wantHasFRT:  true,
+			wantPrep:    0,
+			wantHasPrep: false,
+		},
+		{
+			name: "no response sent returns false for FRT while keeping gateway prep",
+			info: &RelayInfo{
+				StartTime:         base,
+				UpstreamStartTime: base.Add(400 * time.Millisecond),
+				FirstResponseTime: base.Add(-time.Second),
+			},
+			wantFRT:     0,
+			wantHasFRT:  false,
+			wantPrep:    400,
+			wantHasPrep: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			frt, hasFRT := tc.info.FirstResponseDurationMs()
+			assert.Equal(t, tc.wantHasFRT, hasFRT)
+			assert.Equal(t, tc.wantFRT, frt)
+
+			prep, hasPrep := tc.info.GatewayPrepMs()
+			assert.Equal(t, tc.wantHasPrep, hasPrep)
+			assert.Equal(t, tc.wantPrep, prep)
+		})
+	}
+
+	t.Run("ResetUpstreamTiming clears prior attempt state for retries", func(t *testing.T) {
+		info := &RelayInfo{
+			StartTime:         base,
+			UpstreamStartTime: base.Add(5 * time.Second),
+			FirstResponseTime: base.Add(6 * time.Second),
+			isFirstResponse:   false,
+		}
+		info.ResetUpstreamTiming()
+		assert.True(t, info.UpstreamStartTime.IsZero())
+		assert.False(t, info.HasSendResponse())
+		assert.True(t, info.IsFirstResponsePending())
+		_, hasFRT := info.FirstResponseDurationMs()
+		assert.False(t, hasFRT)
+		_, hasPrep := info.GatewayPrepMs()
+		assert.False(t, hasPrep)
+	})
 }
